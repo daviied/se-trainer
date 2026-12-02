@@ -365,6 +365,12 @@ async function viewAttempt(id) {
   /* submit / status */
   const acts = $('#acts'), subRow = $('#subRow');
   if (editable) {
+    acts.innerHTML = '<button class="danger" id="del">Delete problem</button>';
+    $('#del').onclick = async () => {
+      if (!(await deleteAttempt(a.id, p.title))) return;
+      isDirty = false;
+      location.hash = '#/active';
+    };
     subRow.innerHTML = `${a.status === 'error' ? `<span class="err small">Grading failed: ${esc(a.error)}</span>` : ''}<button class="primary" id="submit">${a.status === 'error' ? 'Retry grading' : 'Submit for grading'}</button>`;
     $('#submit').onclick = async () => {
       if (!confirm('Submit this work for grading? It becomes read-only.')) return;
@@ -414,16 +420,26 @@ const scoreCls = (v) => 'status-' + (v == null ? '' : v >= 80 ? 'graded' : v >= 
 const subjOpts = () => `<option value="">All subjects</option>${S.meta.subjects.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}`;
 const fmtFull = (s) => (s ? new Date(s).toLocaleString([], { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '–');
 
+async function deleteAttempt(id, title) {
+  if (!confirm(`Delete "${title}"? Your work on it will be lost. This cannot be undone.`)) return false;
+  try { await api('DELETE', `/api/attempts/${id}`, {}); toast('Problem deleted'); return true; } catch (e) { toast(e.message); return false; }
+}
+
 async function viewActive() {
   const rows = (await api('GET', '/api/attempts')).filter((r) => r.status !== 'graded')
     .sort((x, y) => (y.updated_at || y.started_at).localeCompare(x.updated_at || x.started_at));
   const label = { draft: 'In progress', grading: 'Grading…', error: 'Grading failed' };
   view.innerHTML = `<div class="page-head"><div><h1>Active problems</h1><div class="muted">${rows.length} not yet graded · most recently worked first</div></div>
     <a class="btn primary" href="#/practice">New practice</a></div>
-    <div class="card" style="overflow-x:auto"><table class="tbl"><thead><tr><th>Last worked</th><th>Problem</th><th>Subject</th><th>Level</th><th>Diff.</th><th>Status</th></tr></thead>
-    <tbody id="ab">${rows.map((r) => `<tr class="click" data-id="${r.id}"><td class="small">${fmtFull(r.updated_at || r.started_at)}</td><td><b>${esc(r.title)}</b></td><td>${esc(subjName(r.subject))}</td><td>${esc(levelName(r.level))}</td><td>${num(r.difficulty)}</td><td class="status-${r.status}">${label[r.status] || r.status}</td></tr>`).join('')
-      || '<tr><td colspan="6" class="muted">No active problems. Start a new practice problem.</td></tr>'}</tbody></table></div>`;
-  $('#ab').onclick = (e) => { const tr = e.target.closest('tr[data-id]'); if (tr) location.hash = `#/attempt/${tr.dataset.id}`; };
+    <div class="card" style="overflow-x:auto"><table class="tbl"><thead><tr><th>Last worked</th><th>Problem</th><th>Subject</th><th>Level</th><th>Diff.</th><th>Status</th><th></th></tr></thead>
+    <tbody id="ab">${rows.map((r) => `<tr class="click" data-id="${r.id}"><td class="small">${fmtFull(r.updated_at || r.started_at)}</td><td><b>${esc(r.title)}</b></td><td>${esc(subjName(r.subject))}</td><td>${esc(levelName(r.level))}</td><td>${num(r.difficulty)}</td><td class="status-${r.status}">${label[r.status] || r.status}</td>
+      <td>${r.status === 'grading' ? '' : `<button class="sm danger" data-del="${r.id}" title="Delete" aria-label="Delete ${esc(r.title)}">Delete</button>`}</td></tr>`).join('')
+      || '<tr><td colspan="7" class="muted">No active problems. Start a new practice problem.</td></tr>'}</tbody></table></div>`;
+  $('#ab').onclick = async (e) => {
+    const del = e.target.closest('[data-del]');
+    if (del) { const r = rows.find((x) => String(x.id) === del.dataset.del); if (await deleteAttempt(r.id, r.title)) route(); return; }
+    const tr = e.target.closest('tr[data-id]'); if (tr) location.hash = `#/attempt/${tr.dataset.id}`;
+  };
   if (rows.some((r) => r.status === 'grading')) { const iv = setInterval(() => route(), 10000); S.cleanup.push(() => clearInterval(iv)); }
 }
 

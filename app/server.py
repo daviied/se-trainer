@@ -275,6 +275,18 @@ def submit(aid):
     return jsonify(ok=True, queue=worker.queue_size())
 
 
+@app.delete("/api/attempts/<int:aid>")
+@authed
+def delete_attempt(aid):
+    a = _attempt(aid)
+    if a["status"] not in ("draft", "error"):
+        return jsonify(error="Only unfinished problems can be deleted."), 409
+    store.x("DELETE FROM attempts WHERE id=?", (aid,))
+    if not store.q("SELECT 1 FROM attempts WHERE problem_id=?", (a["problem_id"],)):
+        store.x("DELETE FROM problems WHERE id=?", (a["problem_id"],))
+    return jsonify(ok=True)
+
+
 @app.post("/api/attempts/<int:aid>/retry")
 @authed
 def retry(aid):
