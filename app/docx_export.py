@@ -4,7 +4,90 @@ import re
 from html.parser import HTMLParser
 
 from docx import Document
-from docx.shared import Pt
+from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+from docx.shared import Pt, RGBColor
+
+
+def _int(v):
+    try:
+        return max(1, min(50, int(v)))
+    except (TypeError, ValueError):
+        return 1
+
+
+def _parse_style(st):
+    out = {}
+    for d in st.split(";"):
+        if ":" in d:
+            k, v = d.split(":", 1)
+            out[k.strip().lower()] = v.strip().lower()
+    return out
+
+
+def _hex(c):
+    """CSS color (#rgb, #rrggbb, rgb(r,g,b)) -> 'RRGGBB' or None."""
+    if not c:
+        return None
+    m = re.match(r"^#([0-9a-f]{3})$", c)
+    if m:
+        return "".join(ch * 2 for ch in m.group(1)).upper()
+    m = re.match(r"^#([0-9a-f]{6})$", c)
+    if m:
+        return m.group(1).upper()
+    m = re.match(r"^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)", c)
+    if m:
+        return "".join(f"{min(255, int(v)):02X}" for v in m.groups())
+    return None
+
+
+ALIGN = {"center": WD_ALIGN_PARAGRAPH.CENTER, "right": WD_ALIGN_PARAGRAPH.RIGHT, "left": WD_ALIGN_PARAGRAPH.LEFT}
+
+
+def _add_table(doc, rows):
+    """Rows of cell dicts (text, cs, rs, style, th) -> Word table with merges, fill, text color, bold, alignment."""
+    if not rows:
+        return
+    occupied, placed = set(), []
+    ncol = 0
+    for r, row in enumerate(rows):
+        c = 0
+        for cell in row:
+            while (r, c) in occupied:
+                c += 1
+            for dr in range(cell["rs"]):
+                for dc in range(cell["cs"]):
+                    occupied.add((r + dr, c + dc))
+            placed.append((r, c, cell))
+            c += cell["cs"]
+            ncol = max(ncol, c)
+    nrow = max(r for r, _ in occupied) + 1
+    t = doc.add_table(rows=nrow, cols=ncol)
+    t.style = "Table Grid"
+    for r, c, cell in placed:
+        tc = t.cell(r, c)
+        r2, c2 = min(nrow - 1, r + cell["rs"] - 1), min(ncol - 1, c + cell["cs"] - 1)
+        if (r2, c2) != (r, c):
+            tc = tc.merge(t.cell(r2, c2))
+        par = tc.paragraphs[0]
+        run = par.add_run(cell["text"])
+        st = cell["style"]
+        run.bold = cell["th"] or st.get("font-weight") in ("bold", "700", "800", "900")
+        run.italic = st.get("font-style") == "italic"
+        fg = _hex(st.get("color"))
+        if fg:
+            run.font.color.rgb = RGBColor.from_string(fg)
+        if st.get("text-align") in ALIGN:
+            par.alignment = ALIGN[st["text-align"]]
+        bg = _hex(st.get("background-color"))
+        if bg:
+            shd = OxmlElement("w:shd")
+            shd.set(qn("w:val"), "clear")
+            shd.set(qn("w:color"), "auto")
+            shd.set(qn("w:fill"), bg)
+            tc._tc.get_or_add_tcPr().append(shd)
+
 
 
 class _Builder(HTMLParser):
@@ -52,6 +135,9 @@ class _Builder(HTMLParser):
             self.row = []
         elif tag in ("td", "th") and self.row is not None:
             self.cell_text = []
+            a = dict(attrs)
+            self.cell_attrs = {"cs": _int(a.get("colspan")), "rs": _int(a.get("rowspan")),
+                               "style": _parse_style(a.get("style") or ""), "th": tag == "th"}
 
     def handle_endtag(self, tag):
         if tag in ("ul", "ol") and self.lists:
@@ -63,19 +149,12 @@ class _Builder(HTMLParser):
         elif tag == "u":
             self.fmt["u"] = max(0, self.fmt["u"] - 1)
         elif tag in ("td", "th") and self.row is not None:
-            self.row.append("".join(self.cell_text).strip())
+            self.row.append(dict(self.cell_attrs, text="".join(self.cell_text).strip()))
         elif tag == "tr" and self.row is not None:
             self.table_rows.append(self.row)
             self.row = None
         elif tag == "table" and self.table_rows is not None:
-            rows = [r for r in self.table_rows if r]
-            if rows:
-                ncol = max(len(r) for r in rows)
-                t = self.doc.add_table(rows=len(rows), cols=ncol)
-                t.style = "Table Grid"
-                for i, r in enumerate(rows):
-                    for j, v in enumerate(r):
-                        t.cell(i, j).text = v
+            _add_table(self.doc, [r for r in self.table_rows if r])
             self.table_rows = None
             self.par = None
         elif tag in ("p", "div", "li", "h1", "h2", "h3", "h4"):

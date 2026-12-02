@@ -178,3 +178,10 @@ details > summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
 .jexcel > thead > tr > td, .jexcel > tbody > tr > td:first-child { background-color: #f3f4f6; color: #444; }
 .jexcel > tbody > tr > td input, .jexcel > tbody > tr > td textarea, .jexcel .editor, .jexcel td .editor { background: #fff; color: #111; }
 .jcontextmenu { background: #fff; color: #111; }
+
+/* spreadsheet format bar + linked doc tables */
+.colorbtn { position: relative; gap: 6px; }
+.colorbtn input[type=color] { width: 22px; height: 18px; padding: 0; border: 1px solid var(--border); border-radius: 4px; background: none; cursor: pointer; }
+.jodit-wysiwyg table.sheet-link { outline: 2px dashed #84b9f3; outline-offset: 2px; border-collapse: collapse; }
+.jodit-wysiwyg table.sheet-link td { border: 1px solid #999; padding: 3px 6px; }
+.ws > * { min-width: 0; }

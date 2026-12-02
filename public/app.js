@@ -250,8 +250,16 @@ async function viewAttempt(id) {
       ${p.deliverable_notes ? `<p class="muted"><b>Deliverables:</b> ${esc(p.deliverable_notes)}</p>` : ''}
       <p class="muted small">Skills: ${(p.skills || []).map((k) => esc(skillName(k))).join(', ')} · Rubric: ${(p.rubric || []).map((r) => `${esc(r.criterion)} (${r.points})`).join('; ')}</p></div>
     <div class="card"><div class="tabs" id="tabs">${tabs.map(([k, n]) => `<button data-t="${k}">${n}${dl[k] && k !== 'text' ? '<span class="req">●</span>' : ''}</button>`).join('')}</div>
-      <div class="pane" data-p="doc"><div class="toolbar"><button class="sm" id="docImp" ${editable ? '' : 'hidden'}>Import .docx</button><button class="sm" id="docExp">Export .docx</button></div><textarea id="docEd"></textarea></div>
-      <div class="pane" data-p="sheet"><div class="toolbar">
+      <div class="pane" data-p="doc"><div class="toolbar">${editable ? '<button class="sm" id="docLink" title="Insert a range from the spreadsheet. It updates when the spreadsheet changes.">Insert from spreadsheet</button><button class="sm" id="docImp">Import .docx</button>' : ''}<button class="sm" id="docExp">Export .docx</button></div><textarea id="docEd"></textarea></div>
+      <div class="pane" data-p="sheet">
+        ${editable ? `<div class="toolbar fmt">
+          <button class="sm" id="fB" title="Bold"><b>B</b></button>
+          <button class="sm" data-al="left" title="Align left">Left</button><button class="sm" data-al="center" title="Align center">Center</button><button class="sm" data-al="right" title="Align right">Right</button>
+          <label class="btn sm colorbtn" title="Text color"><span>Text</span><input type="color" id="fColor" value="#c00000"></label>
+          <label class="btn sm colorbtn" title="Fill color"><span>Fill</span><input type="color" id="fFill" value="#fff2cc"></label>
+          <button class="sm" id="fMerge" title="Merge selected cells">Merge</button><button class="sm" id="fUnmerge" title="Unmerge">Unmerge</button><button class="sm" id="fClear" title="Clear formatting">Clear format</button>
+          <span class="muted small" id="selInfo"></span></div>` : ''}
+        <div class="toolbar">
         ${editable ? '<button class="sm" id="shRow">+ Row</button><button class="sm" id="shCol">+ Column</button><button class="sm" id="shImp">Import .xlsx</button>' : ''}
         <button class="sm" id="shExp">Export .xlsx</button><span class="muted small">Formulas: =SUM(B2:B5), =B2*C2, =AVERAGE(), =IF(), =SQRT()… Right-click for more.</span></div>
         <div class="sheet-wrap"><div id="sheet"></div></div></div>
@@ -263,7 +271,7 @@ async function viewAttempt(id) {
   <input type="file" id="fileIn" hidden>`;
 
   /* tabs */
-  const show = (t) => { $$('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.t === t)); $$('.pane').forEach((p2) => { p2.hidden = p2.dataset.p !== t; }); if (t === 'sheet') sheetInit(); };
+  const show = (t) => { $$('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.t === t)); $$('.pane').forEach((p2) => { p2.hidden = p2.dataset.p !== t; }); if (t === 'sheet') sheetInit(); if (t === 'doc') refreshLinks(); };
   $('#tabs').onclick = (e) => { const b = e.target.closest('button'); if (b) show(b.dataset.t); };
 
   /* text */
@@ -279,18 +287,28 @@ async function viewAttempt(id) {
   jodit.value = a.doc_html || '';
   S.cleanup.push(() => jodit.destruct());
 
-  /* spreadsheet (lazy init: needs a visible container) */
-  let sheet = null;
-  const sheetData = (a.sheet && a.sheet.data && a.sheet.data.length) ? a.sheet.data : (p.sheet_starter || []);
+  /* spreadsheet */
+  let isDirty = false, saving = false, ready = false;
+  let sheet = null, lastSel = null;
+  const saved = a.sheet || {};
+  const sheetData = (saved.data && saved.data.length) ? saved.data : (p.sheet_starter || []);
+  const sheetEvent = () => { if (!ready) return; dirty(); scheduleLinks(); };
   function sheetInit() {
     if (sheet) return;
     const cols = Math.max(8, ...sheetData.map((r) => r.length));
     const rows = Math.max(25, sheetData.length + 10);
+    const widths = saved.widths || [];
     sheet = jspreadsheet($('#sheet'), {
       data: sheetData.map((r) => r.map((c) => (c == null ? '' : c))), minDimensions: [cols, rows], defaultColWidth: 120,
-      tableOverflow: true, tableHeight: '480px', tableWidth: `${Math.max(280, $('.sheet-wrap').clientWidth - 2)}px`,
-      editable, allowExport: false, about: false,
-      onchange: dirty, oninsertrow: dirty, ondeleterow: dirty, oninsertcolumn: dirty, ondeletecolumn: dirty, onpaste: dirty,
+      columns: Array.from({ length: cols }, (_, i) => ({ width: Number(widths[i]) || 120, align: 'left' })),
+      style: cleanStyles(saved.style || {}), mergeCells: saved.merge || {},
+      tableOverflow: true, tableHeight: '480px', editable, allowExport: false, about: false,
+      onchange: sheetEvent, onafterchanges: sheetEvent, oninsertrow: sheetEvent, ondeleterow: sheetEvent, oninsertcolumn: sheetEvent,
+      ondeletecolumn: sheetEvent, onpaste: sheetEvent, onchangestyle: sheetEvent, onmerge: sheetEvent, onresizecolumn: dirty,
+      onselection: (el, x1, y1, x2, y2) => {
+        lastSel = [Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2)];
+        if ($('#selInfo')) $('#selInfo').textContent = `Selected: ${rangeName(lastSel)}`;
+      },
     });
     S.cleanup.push(() => { try { jspreadsheet.destroy($('#sheet')); } catch { /* ignore */ } });
   }
@@ -301,12 +319,101 @@ async function viewAttempt(id) {
     let lr = 0, lc = 0;
     raw.forEach((r, y) => r.forEach((c, x) => { if (String(c).trim() !== '') { lr = Math.max(lr, y + 1); lc = Math.max(lc, x + 1); } }));
     const trim = (m) => m.slice(0, lr).map((r) => r.slice(0, lc));
-    return { data: trim(raw), values: trim(values) };
+    return { data: trim(raw), values: trim(values), style: cleanStyles(sheet.getStyle() || {}), merge: sheet.getMerge() || {}, widths: sheet.getWidth() };
+  }
+  sheetInit(); // init now so linked document tables can read it
+
+  /* formatting (applies to the last selected range) */
+  const eachCell = (sel, fn) => { for (let y = sel[1]; y <= sel[3]; y++) for (let x = sel[0]; x <= sel[2]; x++) fn(cellName(x, y), x, y); };
+  const needSel = () => { if (!lastSel) { toast('Select cells in the spreadsheet first'); return false; } return true; };
+  function styleSel(prop, val) {
+    if (!needSel()) return;
+    const o = {};
+    eachCell(lastSel, (n) => { o[n] = `${prop}: ${val}`; });
+    sheet.setStyle(o, null, null, true);
+    sheetEvent();
+  }
+  if (editable) {
+    $('#fB').onclick = () => {
+      if (!needSel()) return;
+      const bold = /font-weight:\s*bold/.test(sheet.getStyle(cellName(lastSel[0], lastSel[1])) || '');
+      styleSel('font-weight', bold ? 'normal' : 'bold');
+    };
+    $$('[data-al]').forEach((b) => { b.onclick = () => styleSel('text-align', b.dataset.al); });
+    $('#fColor').addEventListener('input', (e) => styleSel('color', e.target.value));
+    $('#fFill').addEventListener('input', (e) => styleSel('background-color', e.target.value));
+    $('#fMerge').onclick = () => {
+      if (!needSel()) return;
+      const [x1, y1, x2, y2] = lastSel;
+      if (x1 === x2 && y1 === y2) return toast('Select 2 or more cells to merge');
+      sheet.setMerge(cellName(x1, y1), x2 - x1 + 1, y2 - y1 + 1);
+      sheet.setStyle(cellName(x1, y1), 'text-align', 'center', true);
+      sheetEvent();
+    };
+    $('#fUnmerge').onclick = () => {
+      if (!needSel()) return;
+      const m = sheet.getMerge() || {};
+      Object.keys(m).forEach((n) => { const [x, y] = parseCell(n); if (x >= lastSel[0] && x <= lastSel[2] && y >= lastSel[1] && y <= lastSel[3]) sheet.removeMerge(n); });
+      sheetEvent();
+    };
+    $('#fClear').onclick = () => {
+      if (!needSel()) return;
+      const o = {};
+      eachCell(lastSel, (n) => { o[n] = ''; });
+      sheet.resetStyle(o);
+      sheetEvent();
+    };
+  }
+
+  /* document tables linked to spreadsheet ranges */
+  function rangeHTML(rng) {
+    const [x1, y1, x2, y2] = parseRange(rng);
+    const merges = sheet.getMerge() || {}, covered = new Set(), spans = {};
+    Object.entries(merges).forEach(([n, [cs, rs]]) => {
+      const [mx, my] = parseCell(n);
+      for (let y = my; y < my + rs; y++) for (let x = mx; x < mx + cs; x++) if (x !== mx || y !== my) covered.add(`${x},${y}`);
+      spans[`${mx},${my}`] = [Math.min(cs, x2 - mx + 1), Math.min(rs, y2 - my + 1)];
+    });
+    let h = '';
+    for (let y = y1; y <= y2; y++) {
+      h += '<tr>';
+      for (let x = x1; x <= x2; x++) {
+        if (covered.has(`${x},${y}`)) continue;
+        const sp = spans[`${x},${y}`];
+        const st = cleanStyle(sheet.getStyle(cellName(x, y)) || '');
+        const txt = sheet.records[y]?.[x]?.innerText ?? '';
+        h += `<td${sp && sp[0] > 1 ? ` colspan="${sp[0]}"` : ''}${sp && sp[1] > 1 ? ` rowspan="${sp[1]}"` : ''}${st ? ` style="${esc(st)}"` : ''}>${esc(txt)}</td>`;
+      }
+      h += '</tr>';
+    }
+    return h;
+  }
+  let linkTimer = null;
+  function scheduleLinks() { clearTimeout(linkTimer); linkTimer = setTimeout(refreshLinks, 300); }
+  function refreshLinks() {
+    if (!editable || !sheet) return;
+    let changed = false;
+    jodit.editor.querySelectorAll('table[data-sheet-range]').forEach((t) => {
+      let body;
+      try { body = `<tbody>${rangeHTML(t.dataset.sheetRange)}</tbody>`; } catch { return; }
+      if (t.innerHTML !== body) { t.innerHTML = body; changed = true; }
+    });
+    if (changed) { jodit.synchronizeValues(); dirty(); }
+  }
+  if (editable) {
+    $('#docLink').onclick = () => {
+      const def = lastSel ? rangeName(lastSel) : 'A1:D5';
+      const r = (prompt('Spreadsheet range to insert (example A1:D8).\nThe table stays linked: it updates when you change the spreadsheet.', def) || '').trim().toUpperCase();
+      if (!r) return;
+      if (!/^[A-Z]{1,2}\d{1,4}(:[A-Z]{1,2}\d{1,4})?$/.test(r)) return toast('Use a range like A1:D8');
+      const rng = r.includes(':') ? r : `${r}:${r}`;
+      jodit.s.insertHTML(`<table class="sheet-link" data-sheet-range="${rng}" title="Linked to spreadsheet ${rng}. Edit the spreadsheet to change it."><tbody>${rangeHTML(rng)}</tbody></table><p><br></p>`);
+      dirty();
+    };
   }
 
   /* autosave */
-  let isDirty = false, saving = false;
-  function dirty() { if (editable) { isDirty = true; $('#saveState').textContent = 'Unsaved changes'; } }
+  function dirty() { if (editable && ready) { isDirty = true; $('#saveState').textContent = 'Unsaved changes'; } }
   const payload = () => ({ text_answer: $('#txt').value, doc_html: jodit.value, sheet: (sheet || (dl.sheet || a.sheet)) ? sheetValue() : undefined });
   async function save() {
     if (!isDirty || saving || !editable) return;
@@ -342,8 +449,11 @@ async function viewAttempt(id) {
       if (s.startsWith('=')) { const val = Number(v.values[y][x]); return { t: Number.isNaN(val) ? 's' : 'n', f: s.slice(1), v: Number.isNaN(val) ? v.values[y][x] : val }; }
       return s !== '' && !Number.isNaN(Number(s)) ? Number(s) : s;
     }));
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    ws['!merges'] = Object.entries(v.merge || {}).map(([n, [cs, rs]]) => { const [c, r] = parseCell(n); return { s: { r, c }, e: { r: r + rs - 1, c: c + cs - 1 } }; });
+    ws['!cols'] = (v.widths || []).map((w) => ({ wpx: Number(w) || 120 }));
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), 'Sheet1');
+    XLSX.utils.book_append_sheet(wb, ws, 'Sheet1');
     XLSX.writeFile(wb, `${fname}.xlsx`);
   };
   if ($('#shImp')) {
@@ -355,8 +465,11 @@ async function viewAttempt(id) {
       for (let r = 0; r <= rg.e.r; r++) { const row = []; for (let c = 0; c <= rg.e.c; c++) { const cell = ws[XLSX.utils.encode_cell({ r, c })]; row.push(cell ? (cell.f ? `=${cell.f}` : cell.v) : ''); } data.push(row); }
       sheetInit();
       const cols = Math.max(8, ...data.map((r) => r.length));
+      Object.keys(sheet.getMerge() || {}).forEach((n) => sheet.removeMerge(n));
       sheet.setData(data.map((r) => { const x = [...r]; while (x.length < cols) x.push(''); return x; }));
-      dirty(); toast('Spreadsheet imported');
+      (ws['!merges'] || []).forEach((m) => { try { sheet.setMerge(cellName(m.s.c, m.s.r), m.e.c - m.s.c + 1, m.e.r - m.s.r + 1); } catch { /* skip */ } });
+      (ws['!cols'] || []).forEach((c, i) => { if (c && c.wpx) sheet.setWidth(i, c.wpx); });
+      sheetEvent(); toast('Spreadsheet imported');
     });
     $('#shRow').onclick = () => { sheet.insertRow(5); dirty(); };
     $('#shCol').onclick = () => { sheet.insertColumn(1); dirty(); };
@@ -389,7 +502,31 @@ async function viewAttempt(id) {
   }
   if (graded) renderFeedback(a.feedback, p);
   show(first);
+  ready = true;
 }
+
+/* spreadsheet cell helpers */
+const colLetters = (i) => { let s = ''; i += 1; while (i) { const r = (i - 1) % 26; s = String.fromCharCode(65 + r) + s; i = Math.floor((i - 1) / 26); } return s; };
+const cellName = (x, y) => `${colLetters(x)}${y + 1}`;
+function parseCell(n) {
+  const m = /^([A-Z]+)(\d+)$/.exec(String(n).toUpperCase());
+  if (!m) throw new Error(`Bad cell ${n}`);
+  const x = [...m[1]].reduce((acc, ch) => acc * 26 + ch.charCodeAt(0) - 64, 0) - 1;
+  return [x, Number(m[2]) - 1];
+}
+function parseRange(r) {
+  const [a, b] = String(r).split(':');
+  const [x1, y1] = parseCell(a), [x2, y2] = parseCell(b || a);
+  return [Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2)];
+}
+const rangeName = (s) => (s[0] === s[2] && s[1] === s[3] ? cellName(s[0], s[1]) : `${cellName(s[0], s[1])}:${cellName(s[2], s[3])}`);
+const STYLE_OK = ['color', 'background-color', 'font-weight', 'font-style', 'text-align'];
+function cleanStyle(st) {
+  return String(st).split(';').map((d) => d.split(':').map((v) => v.trim()))
+    .filter(([k, v]) => STYLE_OK.includes((k || '').toLowerCase()) && v && /^[#a-z0-9(),.%\s-]+$/i.test(v) && !(k.toLowerCase() === 'text-align' && v === 'left'))
+    .map(([k, v]) => `${k.toLowerCase()}: ${v}`).join('; ');
+}
+const cleanStyles = (o) => Object.fromEntries(Object.entries(o || {}).map(([k, v]) => [k, cleanStyle(v)]).filter(([, v]) => v));
 
 function download(blob, name) {
   const u = URL.createObjectURL(blob);
