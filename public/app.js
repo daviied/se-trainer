@@ -271,7 +271,7 @@ async function viewAttempt(id) {
   const jodit = Jodit.make('#docEd', {
     readonly: !editable, height: 520, toolbarAdaptive: true, toolbarSticky: false, askBeforePasteHTML: false, askBeforePasteFromWord: false,
     defaultActionOnPaste: 'insert_clear_html', showCharsCounter: false, showXPathInStatusbar: false,
-    uploader: { insertImageAsBase64URI: true }, sourceEditor: 'area', beautifyHTML: false, disablePlugins: ['speech-recognize', 'about'],
+    uploader: { insertImageAsBase64URI: true }, sourceEditor: 'area', beautifyHTML: false, beautifyHTMLCDNUrlsJS: [], sourceEditorCDNUrlsJS: [], disablePlugins: ['speech-recognize', 'about'],
     buttons: ['bold', 'italic', 'underline', 'strikethrough', '|', 'ul', 'ol', '|', 'paragraph', 'fontsize', '|', 'table', 'link', 'image', 'hr', '|', 'align', 'indent', 'outdent', '|', 'undo', 'redo', '|', 'find', 'fullsize'],
   });
   jodit.value = a.doc_html || '';
