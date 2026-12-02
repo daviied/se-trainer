@@ -168,3 +168,13 @@ details > summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
 #toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 8px 16px; border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 200; }
 #toast.show { opacity: 1; }
 @media (max-width: 760px) { #toast { bottom: 90px; } .skill-row { grid-template-columns: 120px 1fr 36px; } }
+
+/* Editors are "paper": always dark text on white, also in dark mode */
+.jodit-container, .jodit-popup, .jodit-dialog, .sheet-wrap, .jexcel_container, .jcontextmenu { color-scheme: light; }
+.jodit-container:not(.jodit_inline), .jodit-workplace, .jodit-wysiwyg, .jodit-toolbar__box, .jodit-status-bar { background: #fff !important; color: #111 !important; }
+.jodit-wysiwyg * { color: inherit; }
+.jodit-popup, .jodit-dialog { color: #111; }
+.jexcel_content, .jexcel, .jexcel > tbody > tr > td { background-color: #fff; color: #111; }
+.jexcel > thead > tr > td, .jexcel > tbody > tr > td:first-child { background-color: #f3f4f6; color: #444; }
+.jexcel > tbody > tr > td input, .jexcel > tbody > tr > td textarea, .jexcel .editor, .jexcel td .editor { background: #fff; color: #111; }
+.jcontextmenu { background: #fff; color: #111; }
