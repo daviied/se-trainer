@@ -174,12 +174,23 @@ def submission_text(att, deliverables):
     parts = []
     if (att.get("text_answer") or "").strip():
         parts.append("## Text answer\n" + att["text_answer"].strip())
-    doc = html_to_text(att.get("doc_html"))
-    if doc:
-        parts.append("## Document workspace\n" + doc)
-    sheet = sheet_to_text(att.get("sheet"))
-    if sheet:
-        parts.append("## Spreadsheet workspace (values; formulas listed below)\n" + sheet)
+    from . import office
+    wfile = office.find_file(att["id"], "docx")
+    if wfile:
+        doc = office.docx_text(wfile)
+        if doc:
+            parts.append("## Word document (.docx)\n" + doc)
+    else:
+        doc = html_to_text(att.get("doc_html"))
+        if doc:
+            parts.append("## Document workspace\n" + doc)
+    xfile = office.find_file(att["id"], "xlsx")
+    if xfile:
+        parts.append("## Excel workbook (.xlsx; values shown, formulas listed below each sheet)\n" + office.xlsx_text(xfile))
+    else:
+        sheet = sheet_to_text(att.get("sheet"))
+        if sheet:
+            parts.append("## Spreadsheet workspace (values; formulas listed below)\n" + sheet)
     return "\n\n".join(parts) or "(empty submission)"
 
 

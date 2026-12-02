@@ -10,7 +10,10 @@ from functools import wraps
 
 from flask import Flask, jsonify, request, send_from_directory, send_file, abort, make_response
 
-from . import store, worker
+from werkzeug.middleware.proxy_fix import ProxyFix
+from werkzeug.wsgi import LimitedStream
+
+from . import office, store, worker
 from .catalog import SKILLS, SUBJECTS, LEVELS, LEVEL_ORDER, FOCUSES, SKILL_IDS
 from .docx_export import html_to_docx
 
@@ -23,7 +26,8 @@ if not PASSWORD:
     raise SystemExit("APP_PASSWORD is not set. Copy .env.example to .env and set it.")
 
 app = Flask(__name__, static_folder=None)
-app.config["MAX_CONTENT_LENGTH"] = 8 * 1024 * 1024
+app.config["MAX_CONTENT_LENGTH"] = 25 * 1024 * 1024
+PUBLIC_URL = os.environ.get("PUBLIC_URL", "").rstrip("/")
 store.init()
 worker.start()
 
@@ -48,7 +52,8 @@ def authed(f):
     def w(*a, **k):
         if not _valid(request.cookies.get("sid", "")):
             return jsonify(error="auth"), 401
-        if request.method in ("POST", "PUT", "DELETE") and not request.is_json:
+        if request.method in ("POST", "PUT", "DELETE") and not request.is_json \
+                and request.mimetype != "application/octet-stream":
             return jsonify(error="JSON required"), 415
         return f(*a, **k)
     return w
@@ -281,6 +286,7 @@ def delete_attempt(aid):
     a = _attempt(aid)
     if a["status"] not in ("draft", "error"):
         return jsonify(error="Only unfinished problems can be deleted."), 409
+    office.remove_files(aid)
     store.x("DELETE FROM attempts WHERE id=?", (aid,))
     if not store.q("SELECT 1 FROM attempts WHERE problem_id=?", (a["problem_id"],)):
         store.x("DELETE FROM problems WHERE id=?", (a["problem_id"],))
@@ -308,6 +314,75 @@ def export_docx():
 
 # ---- static --------------------------------------------------------------------
 
+# ---- real Office files (WebDAV + upload) ------------------------------------------
+
+def _base_url():
+    return (PUBLIC_URL + "/") if PUBLIC_URL else request.host_url
+
+
+def _kind(kind):
+    if kind not in office.KINDS:
+        abort(404)
+    return kind
+
+
+def _title(a):
+    p = store.q("SELECT title FROM problems WHERE id=?", (a["problem_id"],), one=True)
+    return p["title"] if p else "work"
+
+
+@app.get("/api/attempts/<int:aid>/office")
+@authed
+def office_status(aid):
+    a = _attempt(aid)
+    return jsonify(files=office.status(aid, _base_url()), editable=a["status"] in ("draft", "error"))
+
+
+@app.post("/api/attempts/<int:aid>/office/<kind>/start")
+@authed
+def office_start(aid, kind):
+    a = _attempt(aid)
+    if a["status"] not in ("draft", "error"):
+        return jsonify(error="Submitted work is read-only."), 409
+    _save(aid, request.get_json(silent=True) or {})  # latest built-in content becomes the starting file
+    office.create(aid, _kind(kind), _title(a), store.q("SELECT * FROM attempts WHERE id=?", (aid,), one=True))
+    return jsonify(files=office.status(aid, _base_url()))
+
+
+@app.put("/api/attempts/<int:aid>/office/<kind>")
+@authed
+def office_upload(aid, kind):
+    a = _attempt(aid)
+    if a["status"] not in ("draft", "error"):
+        return jsonify(error="Submitted work is read-only."), 409
+    try:
+        office.save_upload(aid, _kind(kind), _title(a), request.get_data())
+    except ValueError as e:
+        return jsonify(error=str(e)), 400
+    store.x("UPDATE attempts SET updated_at=? WHERE id=?", (store.now(), aid))
+    return jsonify(files=office.status(aid, _base_url()))
+
+
+@app.delete("/api/attempts/<int:aid>/office/<kind>")
+@authed
+def office_remove(aid, kind):
+    a = _attempt(aid)
+    if a["status"] not in ("draft", "error"):
+        return jsonify(error="Submitted work is read-only."), 409
+    office.remove_files(aid, _kind(kind))
+    return jsonify(files=office.status(aid, _base_url()))
+
+
+@app.get("/api/attempts/<int:aid>/office/<kind>/download")
+@authed
+def office_download(aid, kind):
+    _attempt(aid)
+    f = office.find_file(aid, _kind(kind))
+    if not f:
+        abort(404)
+    return send_file(f, as_attachment=True, download_name=os.path.basename(f))
+
+
 @app.get("/healthz")
 def health():
     return "ok"
@@ -325,3 +400,29 @@ def static_files(path="index.html"):
     if path in ("index.html", "sw.js"):
         r.headers["Cache-Control"] = "no-cache"
     return r
+
+
+# ---- WSGI stack: proxy headers -> /dav (WebDAV for desktop Office) | Flask ---------
+_flask_wsgi = app.wsgi_app
+_dav = office.make_dav_app()
+
+
+def _dispatch(environ, start_response):
+    path = environ.get("PATH_INFO", "")
+    if path == "/dav" or path.startswith("/dav/"):
+        environ["SCRIPT_NAME"] = environ.get("SCRIPT_NAME", "") + "/dav"
+        environ["PATH_INFO"] = path[4:] or "/"
+        try:  # bound the body so the DAV server never reads past it on keep-alive sockets
+            n = int(environ.get("CONTENT_LENGTH") or 0)
+        except ValueError:
+            n = 0
+        if n > 25 * 1024 * 1024:
+            start_response("413 Payload Too Large", [("Content-Type", "text/plain")])
+            return [b"Too large"]
+        if environ.get("CONTENT_LENGTH"):
+            environ["wsgi.input"] = LimitedStream(environ["wsgi.input"], n)
+        return _dav(environ, start_response)
+    return _flask_wsgi(environ, start_response)
+
+
+app.wsgi_app = ProxyFix(_dispatch, x_for=1, x_proto=1, x_host=1, x_port=1)

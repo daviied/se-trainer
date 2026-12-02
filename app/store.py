@@ -64,6 +64,10 @@ def x(sql, args=()):
 def init():
     with _lock:
         _conn.executescript(SCHEMA)
+        cols = {r[1] for r in _conn.execute("PRAGMA table_info(attempts)")}
+        if "dav_token" not in cols:
+            _conn.execute("ALTER TABLE attempts ADD COLUMN dav_token TEXT")
+        _conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ix_att_token ON attempts(dav_token)")
         _conn.commit()
     for k, v in DEFAULT_SETTINGS.items():
         x("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", (k, v))

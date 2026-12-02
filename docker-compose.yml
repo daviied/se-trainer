@@ -15,6 +15,7 @@ services:
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
       CLAUDE_MODEL_GENERATE: ${CLAUDE_MODEL_GENERATE:-sonnet}
       CLAUDE_MODEL_GRADE: ${CLAUDE_MODEL_GRADE:-opus}
+      PUBLIC_URL: ${PUBLIC_URL:-}
     volumes:
       - /DATA/AppData/se-trainer:/data
     x-casaos:

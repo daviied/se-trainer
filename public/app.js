@@ -250,8 +250,8 @@ async function viewAttempt(id) {
       ${p.deliverable_notes ? `<p class="muted"><b>Deliverables:</b> ${esc(p.deliverable_notes)}</p>` : ''}
       <p class="muted small">Skills: ${(p.skills || []).map((k) => esc(skillName(k))).join(', ')} · Rubric: ${(p.rubric || []).map((r) => `${esc(r.criterion)} (${r.points})`).join('; ')}</p></div>
     <div class="card"><div class="tabs" id="tabs">${tabs.map(([k, n]) => `<button data-t="${k}">${n}${dl[k] && k !== 'text' ? '<span class="req">●</span>' : ''}</button>`).join('')}</div>
-      <div class="pane" data-p="doc"><div class="toolbar">${editable ? '<button class="sm" id="docLink" title="Insert a range from the spreadsheet. It updates when the spreadsheet changes.">Insert from spreadsheet</button><button class="sm" id="docImp">Import .docx</button>' : ''}<button class="sm" id="docExp">Export .docx</button></div><textarea id="docEd"></textarea></div>
-      <div class="pane" data-p="sheet">
+      <div class="pane" data-p="doc"><div class="officebar" id="ob-docx"></div><div class="builtin"><div class="toolbar">${editable ? '<button class="sm" id="docLink" title="Insert a range from the spreadsheet. It updates when the spreadsheet changes.">Insert from spreadsheet</button><button class="sm" id="docImp">Import into editor</button>' : ''}<button class="sm" id="docExp">Export .docx</button></div><textarea id="docEd"></textarea></div></div>
+      <div class="pane" data-p="sheet"><div class="officebar" id="ob-xlsx"></div><div class="builtin">
         ${editable ? `<div class="toolbar fmt">
           <button class="sm" id="fB" title="Bold"><b>B</b></button>
           <button class="sm" data-al="left" title="Align left">Left</button><button class="sm" data-al="center" title="Align center">Center</button><button class="sm" data-al="right" title="Align right">Right</button>
@@ -260,9 +260,9 @@ async function viewAttempt(id) {
           <button class="sm" id="fMerge" title="Merge selected cells">Merge</button><button class="sm" id="fUnmerge" title="Unmerge">Unmerge</button><button class="sm" id="fClear" title="Clear formatting">Clear format</button>
           <span class="muted small" id="selInfo"></span></div>` : ''}
         <div class="toolbar">
-        ${editable ? '<button class="sm" id="shRow">+ Row</button><button class="sm" id="shCol">+ Column</button><button class="sm" id="shImp">Import .xlsx</button>' : ''}
+        ${editable ? '<button class="sm" id="shRow">+ Row</button><button class="sm" id="shCol">+ Column</button><button class="sm" id="shImp">Import into editor</button>' : ''}
         <button class="sm" id="shExp">Export .xlsx</button><span class="muted small">Formulas: =SUM(B2:B5), =B2*C2, =AVERAGE(), =IF(), =SQRT()… Right-click for more.</span></div>
-        <div class="sheet-wrap"><div id="sheet"></div></div></div>
+        <div class="sheet-wrap"><div id="sheet"></div></div></div></div>
       <div class="pane" data-p="text"><textarea id="txt" placeholder="Short answers, assumptions, notes for the grader…" ${editable ? '' : 'readonly'}></textarea></div>
       <div class="row spread" style="margin-top:12px"><span class="savestate" id="saveState">${editable ? 'Autosave on' : 'Read-only'}</span>
         <span class="row" id="subRow"></span></div>
@@ -475,6 +475,59 @@ async function viewAttempt(id) {
     $('#shCol').onclick = () => { sheet.insertColumn(1); dirty(); };
   }
 
+  /* real desktop Office files (WebDAV links + upload) */
+  let officeFiles = {};
+  const OFFICE = { xlsx: 'Excel', docx: 'Word' };
+  async function loadOffice() {
+    try { officeFiles = (await api('GET', `/api/attempts/${a.id}/office`)).files; renderOffice(); } catch { /* offline */ }
+  }
+  function renderOffice() {
+    Object.entries(OFFICE).forEach(([kind, app]) => {
+      const f = officeFiles[kind], el = $(`#ob-${kind}`);
+      el.closest('.pane').classList.toggle('office-active', !!f);
+      if (!f) {
+        el.innerHTML = editable ? `<div class="row small"><span class="muted">Prefer desktop ${app}?</span>
+          <button class="sm" data-oa="open" data-k="${kind}">Open in ${app}</button><button class="sm" data-oa="upload" data-k="${kind}">Upload .${kind}</button></div>` : '';
+        return;
+      }
+      const saved = new Date(f.saved_at * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' });
+      el.innerHTML = `<div class="office-on"><div><b>${app} file ${editable ? 'in use' : 'submitted'}</b> · <span class="muted small">${esc(f.name)} · last saved ${saved}</span></div>
+        ${editable ? `<div class="muted small">This file is graded instead of the built-in editor. Edit in ${app} and press Ctrl+S to save back here.</div>` : ''}
+        <div class="row" style="margin-top:8px">
+          ${editable ? `<button class="sm primary" data-oa="open" data-k="${kind}">Open in ${app}</button>` : `<button class="sm" data-oa="view" data-k="${kind}">Open in ${app} (read-only)</button>`}
+          <a class="btn sm" href="/api/attempts/${a.id}/office/${kind}/download">Download</a>
+          ${editable ? `<button class="sm" data-oa="upload" data-k="${kind}">Upload new version</button>` : ''}
+          <button class="sm" data-oa="copy" data-k="${kind}" title="For File > Open in ${app}">Copy link</button>
+          ${editable ? `<button class="sm danger" data-oa="stop" data-k="${kind}">Stop using ${app} file</button>` : ''}</div></div>`;
+    });
+  }
+  async function uploadOffice(kind, buf) {
+    const r = await fetch(`/api/attempts/${a.id}/office/${kind}`, { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: buf });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) return toast(d.error || 'Upload failed');
+    officeFiles = d.files; renderOffice(); toast(`${OFFICE[kind]} file uploaded`);
+  }
+  $('.ws').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-oa]');
+    if (!b) return;
+    const kind = b.dataset.k, app = OFFICE[kind], act = b.dataset.oa;
+    try {
+      if (act === 'open') {
+        if (!officeFiles[kind]) { isDirty = false; officeFiles = (await api('POST', `/api/attempts/${a.id}/office/${kind}/start`, payload())).files; renderOffice(); }
+        location.href = officeFiles[kind].open_uri;
+        toast(`Opening ${app}… If nothing opens, use Copy link and open it from ${app} (File > Open).`);
+      } else if (act === 'view') location.href = officeFiles[kind].view_uri;
+      else if (act === 'upload') pick(`.${kind}`, (buf) => uploadOffice(kind, buf));
+      else if (act === 'copy') { await navigator.clipboard.writeText(officeFiles[kind].url); toast('Link copied'); }
+      else if (act === 'stop') {
+        if (!confirm(`Stop using the ${app} file?\n\nThe file is removed from this problem (download it first to keep it). The built-in editor is graded instead.`)) return;
+        officeFiles = (await api('DELETE', `/api/attempts/${a.id}/office/${kind}`, {})).files; renderOffice();
+      }
+    } catch (err) { toast(err.message); }
+  });
+  loadOffice();
+  if (editable) { const ivo = setInterval(loadOffice, 10000); S.cleanup.push(() => clearInterval(ivo)); }
+
   /* submit / status */
   const acts = $('#acts'), subRow = $('#subRow');
   if (editable) {
@@ -486,7 +539,7 @@ async function viewAttempt(id) {
     };
     subRow.innerHTML = `${a.status === 'error' ? `<span class="err small">Grading failed: ${esc(a.error)}</span>` : ''}<button class="primary" id="submit">${a.status === 'error' ? 'Retry grading' : 'Submit for grading'}</button>`;
     $('#submit').onclick = async () => {
-      if (!confirm('Submit this work for grading? It becomes read-only.')) return;
+      if (!confirm('Submit this work for grading? It becomes read-only.\n\nUsing desktop Excel or Word? Save (Ctrl+S) and close the file there first.')) return;
       isDirty = false;
       try { await api('POST', `/api/attempts/${a.id}/submit`, payload()); route(); } catch (e) { toast(e.message); }
     };

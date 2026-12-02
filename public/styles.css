@@ -185,3 +185,8 @@ details > summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
 .jodit-wysiwyg table.sheet-link { outline: 2px dashed #84b9f3; outline-offset: 2px; border-collapse: collapse; }
 .jodit-wysiwyg table.sheet-link td { border: 1px solid #999; padding: 3px 6px; }
 .ws > * { min-width: 0; }
+
+/* desktop Office bar */
+.officebar { margin-bottom: 10px; }
+.office-on { border: 1px solid var(--accent); border-radius: 8px; padding: 10px 12px; background: var(--surface-2); }
+.pane.office-active .builtin { display: none; }
