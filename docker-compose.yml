@@ -1,0 +1,27 @@
+# Paste into CasaOS (App > Custom Install > Import) or run: docker compose up -d
+# Set the three secrets below in CasaOS env settings (do not commit real values).
+# Private image: run once on the host: docker login ghcr.io -u daviied (PAT with read:packages)
+name: se-trainer
+services:
+  se-trainer:
+    image: ghcr.io/daviied/se-trainer:latest
+    container_name: se-trainer
+    restart: unless-stopped
+    ports:
+      - "8085:8080"
+    environment:
+      APP_PASSWORD: ${APP_PASSWORD:-change-me}
+      SESSION_SECRET: ${SESSION_SECRET:-}
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
+      CLAUDE_MODEL_GENERATE: ${CLAUDE_MODEL_GENERATE:-sonnet}
+      CLAUDE_MODEL_GRADE: ${CLAUDE_MODEL_GRADE:-opus}
+    volumes:
+      - /DATA/AppData/se-trainer:/data
+    x-casaos:
+      title:
+        en_us: SE Trainer
+      description:
+        en_us: Systems engineering practice with Claude grading
+      icon: https://raw.githubusercontent.com/daviied/se-trainer/main/public/icons/icon-512.png
+      port_map: "8085"
+      main: se-trainer
