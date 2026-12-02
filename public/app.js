@@ -64,14 +64,15 @@ async function boot() {
   route();
 }
 
+const setNav = (n) => $$('#nav a').forEach((a) => a.classList.toggle('active', a.dataset.nav === n));
 const routes = {
-  dashboard: viewDashboard, practice: viewPractice, history: viewHistory, settings: viewSettings, attempt: viewAttempt,
+  dashboard: viewDashboard, practice: viewPractice, active: viewActive, history: viewHistory, settings: viewSettings, attempt: viewAttempt,
 };
 async function route() {
   if (!S.meta) return;
   cleanup();
   const [name, arg] = location.hash.replace(/^#\/?/, '').split('?')[0].split('/');
-  $$('#nav a').forEach((a) => a.classList.toggle('active', a.dataset.nav === (name === 'attempt' ? 'history' : name)));
+  setNav(name === 'attempt' ? '' : name);
   view.innerHTML = '<div class="spinner"></div>';
   try { await (routes[name] || viewDashboard)(arg); } catch (e) { if (e.message !== 'auth') view.innerHTML = `<div class="card err">${esc(e.message)}</div>`; }
   window.scrollTo(0, 0);
@@ -211,7 +212,7 @@ async function generate(sel) {
   const t0 = Date.now();
   const o = overlay(`<div class="spinner"></div><h2>Claude is writing your problem…</h2><p class="muted" id="ovl">0 s</p><button id="ovc">Hide (keeps running)</button>`);
   let stop = false;
-  $('#ovc', o).onclick = () => { stop = true; o.remove(); toast('It will appear in History when ready.'); };
+  $('#ovc', o).onclick = () => { stop = true; o.remove(); toast('It will appear under Active when ready.'); };
   while (!stop) {
     await new Promise((r) => setTimeout(r, 2500));
     $('#ovl', o).textContent = `${Math.round((Date.now() - t0) / 1000)} s`;
@@ -233,6 +234,7 @@ async function viewAttempt(id) {
   const { attempt: a, problem: p } = d;
   const editable = a.status === 'draft' || a.status === 'error';
   const graded = a.status === 'graded';
+  setNav(graded ? 'history' : 'active');
   const dl = p.deliverables || {};
   const tabs = [['doc', 'Document'], ['sheet', 'Spreadsheet'], ['text', 'Notes / short answer']];
   const first = dl.doc ? 'doc' : dl.sheet ? 'sheet' : 'text';
@@ -407,19 +409,54 @@ function renderFeedback(f, p) {
   </div>`;
 }
 
-/* ---------- history ---------- */
+/* ---------- active + history ---------- */
+const scoreCls = (v) => 'status-' + (v == null ? '' : v >= 80 ? 'graded' : v >= 60 ? 'grading' : 'error');
+const subjOpts = () => `<option value="">All subjects</option>${S.meta.subjects.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}`;
+const fmtFull = (s) => (s ? new Date(s).toLocaleString([], { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '–');
+
+async function viewActive() {
+  const rows = (await api('GET', '/api/attempts')).filter((r) => r.status !== 'graded')
+    .sort((x, y) => (y.updated_at || y.started_at).localeCompare(x.updated_at || x.started_at));
+  const label = { draft: 'In progress', grading: 'Grading…', error: 'Grading failed' };
+  view.innerHTML = `<div class="page-head"><div><h1>Active problems</h1><div class="muted">${rows.length} not yet graded · most recently worked first</div></div>
+    <a class="btn primary" href="#/practice">New practice</a></div>
+    <div class="card" style="overflow-x:auto"><table class="tbl"><thead><tr><th>Last worked</th><th>Problem</th><th>Subject</th><th>Level</th><th>Diff.</th><th>Status</th></tr></thead>
+    <tbody id="ab">${rows.map((r) => `<tr class="click" data-id="${r.id}"><td class="small">${fmtFull(r.updated_at || r.started_at)}</td><td><b>${esc(r.title)}</b></td><td>${esc(subjName(r.subject))}</td><td>${esc(levelName(r.level))}</td><td>${num(r.difficulty)}</td><td class="status-${r.status}">${label[r.status] || r.status}</td></tr>`).join('')
+      || '<tr><td colspan="6" class="muted">No active problems. Start a new practice problem.</td></tr>'}</tbody></table></div>`;
+  $('#ab').onclick = (e) => { const tr = e.target.closest('tr[data-id]'); if (tr) location.hash = `#/attempt/${tr.dataset.id}`; };
+  if (rows.some((r) => r.status === 'grading')) { const iv = setInterval(() => route(), 10000); S.cleanup.push(() => clearInterval(iv)); }
+}
+
+const SORTS = {
+  done_desc: ['Completed: newest first', (a, b) => b.graded_at.localeCompare(a.graded_at)],
+  done_asc: ['Completed: oldest first', (a, b) => a.graded_at.localeCompare(b.graded_at)],
+  score_desc: ['Score: high to low', (a, b) => b.score - a.score],
+  score_asc: ['Score: low to high', (a, b) => a.score - b.score],
+  diff_desc: ['Difficulty: hardest first', (a, b) => b.difficulty - a.difficulty],
+  title: ['Title: A–Z', (a, b) => a.title.localeCompare(b.title)],
+};
+const HEAD_SORT = { done: ['done_desc', 'done_asc'], score: ['score_desc', 'score_asc'], diff: ['diff_desc'], title: ['title'] };
+
 async function viewHistory() {
-  const rows = await api('GET', '/api/attempts');
-  view.innerHTML = `<div class="page-head"><div><h1>History</h1><div class="muted">${rows.length} attempts saved</div></div>
-    <div class="row"><input id="q" placeholder="Search titles"><select id="fs"><option value="">All subjects</option>${S.meta.subjects.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select>
-    <select id="fst"><option value="">All statuses</option><option>graded</option><option>draft</option><option>grading</option><option>error</option></select></div></div>
-    <div class="card" style="overflow-x:auto"><table class="tbl"><thead><tr><th>Date</th><th>Problem</th><th>Subject</th><th>Level</th><th>Diff.</th><th>Status</th><th>Score</th></tr></thead><tbody id="hb"></tbody></table></div>`;
+  const rows = (await api('GET', '/api/attempts')).filter((r) => r.status === 'graded');
+  const saved = localStorage.getItem('histSort');
+  const sort = saved in SORTS ? saved : 'done_desc';
+  view.innerHTML = `<div class="page-head"><div><h1>History</h1><div class="muted">${rows.length} graded problems</div></div>
+    <div class="row"><input id="q" placeholder="Search titles"><select id="fs">${subjOpts()}</select>
+    <label class="row small muted">Sort <select id="so">${Object.entries(SORTS).map(([k, v]) => `<option value="${k}" ${k === sort ? 'selected' : ''}>${v[0]}</option>`).join('')}</select></label></div></div>
+    <div class="card" style="overflow-x:auto"><table class="tbl"><thead><tr>
+      <th class="click" data-h="done" data-t="Completed">Completed</th><th class="click" data-h="title" data-t="Problem">Problem</th><th>Subject</th><th>Level</th>
+      <th class="click" data-h="diff" data-t="Diff.">Diff.</th><th class="click" data-h="score" data-t="Score">Score</th></tr></thead><tbody id="hb"></tbody></table></div>`;
   const paint = () => {
-    const q = $('#q').value.toLowerCase(), fs = $('#fs').value, fst = $('#fst').value;
-    const f = rows.filter((r) => (!q || r.title.toLowerCase().includes(q)) && (!fs || r.subject === fs) && (!fst || r.status === fst));
-    $('#hb').innerHTML = f.map((r) => `<tr class="click" data-id="${r.id}"><td class="small">${fmtDay(r.started_at)}</td><td><b>${esc(r.title)}</b></td><td>${esc(subjName(r.subject))}</td><td>${esc(levelName(r.level))}</td><td>${num(r.difficulty)}</td><td class="status-${r.status}">${r.status}</td><td class="score ${'status-' + (r.score == null ? '' : r.score >= 80 ? 'graded' : r.score >= 60 ? 'grading' : 'error')}">${num(r.score)}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">Nothing here yet.</td></tr>';
+    const q = $('#q').value.toLowerCase(), fs = $('#fs').value, so = $('#so').value;
+    localStorage.setItem('histSort', so);
+    const f = rows.filter((r) => (!q || r.title.toLowerCase().includes(q)) && (!fs || r.subject === fs)).sort(SORTS[so][1]);
+    $$('th[data-h]').forEach((th) => { th.textContent = th.dataset.t + (HEAD_SORT[th.dataset.h].includes(so) ? (so.endsWith('asc') ? ' ▲' : ' ▼') : ''); });
+    $('#hb').innerHTML = f.map((r) => `<tr class="click" data-id="${r.id}"><td class="small">${fmtFull(r.graded_at)}</td><td><b>${esc(r.title)}</b></td><td>${esc(subjName(r.subject))}</td><td>${esc(levelName(r.level))}</td><td>${num(r.difficulty)}</td><td class="score ${scoreCls(r.score)}">${num(r.score)}</td></tr>`).join('')
+      || '<tr><td colspan="6" class="muted">No graded problems yet.</td></tr>';
   };
-  ['q', 'fs', 'fst'].forEach((i) => $('#' + i).addEventListener('input', paint));
+  ['q', 'fs', 'so'].forEach((i) => $('#' + i).addEventListener('input', paint));
+  $$('th[data-h]').forEach((th) => { th.onclick = () => { const ks = HEAD_SORT[th.dataset.h]; const so = $('#so'); so.value = ks[(ks.indexOf(so.value) + 1) % ks.length]; paint(); }; });
   $('#hb').onclick = (e) => { const tr = e.target.closest('tr[data-id]'); if (tr) location.hash = `#/attempt/${tr.dataset.id}`; };
   paint();
 }

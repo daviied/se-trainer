@@ -119,7 +119,7 @@ label.field { display: flex; flex-direction: column; gap: 4px; font-size: .85rem
 table.tbl { width: 100%; border-collapse: collapse; font-size: .9rem; }
 .tbl th, .tbl td { text-align: left; padding: 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
 .tbl th { color: var(--text-2); font-weight: 600; font-size: .8rem; }
-.tbl tr.click { cursor: pointer; } .tbl tr.click:hover td { background: var(--surface-2); }
+.tbl tr.click, .tbl th.click { cursor: pointer; } .tbl th.click:hover { color: var(--text); } .tbl tr.click:hover td { background: var(--surface-2); }
 
 /* practice picker */
 .subjects { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; }

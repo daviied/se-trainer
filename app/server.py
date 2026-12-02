@@ -213,7 +213,7 @@ def job(jid):
 @authed
 def attempts():
     return jsonify(store.q(
-        "SELECT a.id,a.problem_id,a.status,a.score,a.started_at,a.submitted_at,a.graded_at,"
+        "SELECT a.id,a.problem_id,a.status,a.score,a.started_at,a.updated_at,a.submitted_at,a.graded_at,"
         "p.title,p.subject,p.level,p.focus,p.difficulty FROM attempts a JOIN problems p ON p.id=a.problem_id "
         "ORDER BY a.id DESC"))
 
